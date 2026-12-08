@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+backend/.venv/
+venv/
+env/
+.env
+.env.*
+!**/.env.example
+backend/.env
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.cache/
+backend/.cache/
+
+# SQLite & Vector DB runtime data
+backend/data/
+backend/uploads/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.bak
+*.sqlite
+*.sqlite3
+
+# Node / Vite Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+.vite/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.trash/
+
+# Stage 2 MLflow & Training Artifacts
+backend/mlruns/
+backend/models_artifacts/

@@ -1,0 +1,30 @@
+.git/
+.gitignore
+.trash/
+*.log
+*.md
+
+# Secrets & virtualenvs (never bake into images)
+.env
+**/.env
+**/.venv/
+venv/
+env/
+
+# Runtime SQLite, ChromaDB, MLflow & checkpoints (mounted at runtime)
+backend/data/
+backend/mlruns/
+backend/models_artifacts/
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+
+# Python cache
+**/__pycache__/
+**/*.py[cod]
+
+# Node build caches
+frontend/node_modules/
+frontend/dist/
+frontend/.env*

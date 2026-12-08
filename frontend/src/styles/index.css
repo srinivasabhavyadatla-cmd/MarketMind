@@ -1,0 +1,226 @@
+@import "tailwindcss";
+
+:root {
+  --mm-mode: light;
+  --mm-bg: #f8fafc;
+  --mm-sidebar: #020617;
+  --mm-sidebar-text: #f1f5f9;
+  --mm-sidebar-muted: #94a3b8;
+  --mm-sidebar-border: #1e293b;
+  --mm-sidebar-hover: #0f172a;
+  --mm-sidebar-active-bg: rgba(37, 99, 235, 0.2);
+  --mm-sidebar-active-text: #60a5fa;
+  --mm-card: #ffffff;
+  --mm-surface-muted: #f1f5f9;
+  --mm-primary: #2563eb;
+  --mm-primary-hover: #1d4ed8;
+  --mm-primary-text: #ffffff;
+  --mm-secondary: #ffffff;
+  --mm-secondary-hover: #f8fafc;
+  --mm-secondary-text: #1e293b;
+  --mm-accent: #2563eb;
+  --mm-accent-soft: #eff6ff;
+  --mm-accent-text: #1d4ed8;
+  --mm-text: #0f172a;
+  --mm-text-muted: #64748b;
+  --mm-border: #e2e8f0;
+  --mm-chart-1: #2563eb;
+  --mm-chart-2: #f59e0b;
+  --mm-chart-3: #10b981;
+  --mm-chart-4: #6366f1;
+  --mm-success: #10b981;
+  --mm-success-soft: #ecfdf5;
+  --mm-success-text: #047857;
+  --mm-warning: #f59e0b;
+  --mm-warning-soft: #fffbeb;
+  --mm-warning-text: #b45309;
+  --mm-error: #ef4444;
+  --mm-error-soft: #fff1f2;
+  --mm-error-text: #be123c;
+  --mm-info: #0ea5e9;
+  --mm-info-soft: #f0f9ff;
+  --mm-info-text: #0369a1;
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--mm-bg);
+    color: var(--mm-text);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+/* Global theme harmonization across all 8 modules while isolating Theme Studio Live Preview */
+[data-mm-themed="true"] {
+  background-color: var(--mm-bg);
+  color: var(--mm-text);
+}
+
+[data-mm-themed="true"] .bg-slate-50,
+[data-mm-themed="true"] .bg-slate-50\/60,
+[data-mm-themed="true"] .bg-slate-50\/70,
+[data-mm-themed="true"] .bg-slate-50\/80,
+[data-mm-themed="true"] .bg-slate-50\/90,
+[data-mm-themed="true"] .bg-slate-100,
+[data-mm-themed="true"] .bg-slate-100\/80 {
+  background-color: var(--mm-surface-muted) !important;
+}
+
+[data-mm-themed="true"] .bg-white,
+[data-mm-themed="true"] .bg-white\/95,
+[data-mm-themed="true"] .bg-white\/70 {
+  background-color: var(--mm-card) !important;
+}
+
+[data-mm-themed="true"] .text-slate-900,
+[data-mm-themed="true"] .text-slate-800 {
+  color: var(--mm-text) !important;
+}
+
+[data-mm-themed="true"] .text-slate-700,
+[data-mm-themed="true"] .text-slate-600,
+[data-mm-themed="true"] .text-slate-500,
+[data-mm-themed="true"] .text-slate-400 {
+  color: var(--mm-text-muted) !important;
+}
+
+[data-mm-themed="true"] .border-slate-100,
+[data-mm-themed="true"] .border-slate-200,
+[data-mm-themed="true"] .border-slate-200\/90,
+[data-mm-themed="true"] .border-slate-200\/80,
+[data-mm-themed="true"] .border-slate-200\/60,
+[data-mm-themed="true"] .border-slate-200\/50,
+[data-mm-themed="true"] .border-slate-300,
+[data-mm-themed="true"] .divide-slate-100 > :not(:last-child) {
+  border-color: var(--mm-border) !important;
+}
+
+[data-mm-themed="true"] .bg-blue-600 {
+  background-color: var(--mm-primary) !important;
+  color: var(--mm-primary-text) !important;
+}
+
+[data-mm-themed="true"] .hover\:bg-blue-700:hover {
+  background-color: var(--mm-primary-hover) !important;
+}
+
+[data-mm-themed="true"] .text-blue-600,
+[data-mm-themed="true"] .text-blue-700,
+[data-mm-themed="true"] .text-blue-800 {
+  color: var(--mm-accent-text) !important;
+}
+
+[data-mm-themed="true"] .bg-blue-50,
+[data-mm-themed="true"] .bg-blue-50\/50,
+[data-mm-themed="true"] .bg-blue-50\/60,
+[data-mm-themed="true"] .bg-blue-50\/70 {
+  background-color: var(--mm-accent-soft) !important;
+}
+
+[data-mm-themed="true"] .border-blue-100,
+[data-mm-themed="true"] .border-blue-200,
+[data-mm-themed="true"] .border-blue-200\/70,
+[data-mm-themed="true"] .border-blue-200\/80,
+[data-mm-themed="true"] .border-blue-300,
+[data-mm-themed="true"] .border-blue-500,
+[data-mm-themed="true"] .border-l-blue-500 {
+  border-color: var(--mm-accent) !important;
+}
+
+[data-mm-themed="true"] .bg-emerald-50,
+[data-mm-themed="true"] .bg-emerald-50\/70 {
+  background-color: var(--mm-success-soft) !important;
+}
+[data-mm-themed="true"] .text-emerald-600,
+[data-mm-themed="true"] .text-emerald-700,
+[data-mm-themed="true"] .text-emerald-800 {
+  color: var(--mm-success-text) !important;
+}
+[data-mm-themed="true"] .border-emerald-100,
+[data-mm-themed="true"] .border-emerald-200,
+[data-mm-themed="true"] .border-emerald-200\/80 {
+  border-color: var(--mm-success) !important;
+}
+
+[data-mm-themed="true"] .bg-amber-50,
+[data-mm-themed="true"] .bg-amber-50\/70 {
+  background-color: var(--mm-warning-soft) !important;
+}
+[data-mm-themed="true"] .text-amber-600,
+[data-mm-themed="true"] .text-amber-700,
+[data-mm-themed="true"] .text-amber-800,
+[data-mm-themed="true"] .text-amber-900 {
+  color: var(--mm-warning-text) !important;
+}
+[data-mm-themed="true"] .border-amber-100,
+[data-mm-themed="true"] .border-amber-200,
+[data-mm-themed="true"] .border-amber-200\/80 {
+  border-color: var(--mm-warning) !important;
+}
+
+[data-mm-themed="true"] .bg-rose-50,
+[data-mm-themed="true"] .bg-rose-50\/60 {
+  background-color: var(--mm-error-soft) !important;
+}
+[data-mm-themed="true"] .text-rose-600,
+[data-mm-themed="true"] .text-rose-700,
+[data-mm-themed="true"] .text-rose-800 {
+  color: var(--mm-error-text) !important;
+}
+[data-mm-themed="true"] .border-rose-100,
+[data-mm-themed="true"] .border-rose-200 {
+  border-color: var(--mm-error) !important;
+}
+
+[data-mm-themed="true"] .bg-sky-50,
+[data-mm-themed="true"] .bg-sky-50\/70 {
+  background-color: var(--mm-info-soft) !important;
+}
+[data-mm-themed="true"] .text-sky-700,
+[data-mm-themed="true"] .text-sky-600 {
+  color: var(--mm-info-text) !important;
+}
+[data-mm-themed="true"] .border-sky-200 {
+  border-color: var(--mm-info) !important;
+}
+
+[data-mm-themed="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]),
+[data-mm-themed="true"] select,
+[data-mm-themed="true"] textarea {
+  background-color: var(--mm-card);
+  color: var(--mm-text);
+  border-color: var(--mm-border);
+}
+
+[data-mm-themed="true"] input::placeholder,
+[data-mm-themed="true"] textarea::placeholder {
+  color: var(--mm-text-muted);
+  opacity: 0.72;
+}
+
+[data-mm-themed="true"] .hover\:bg-slate-50:hover,
+[data-mm-themed="true"] .hover\:bg-slate-50\/80:hover,
+[data-mm-themed="true"] .hover\:bg-slate-100:hover {
+  background-color: var(--mm-surface-muted) !important;
+}
+
+/* Subtle custom scrollbars for enterprise SaaS tables and drawers */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--mm-border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--mm-text-muted);
+}
