@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api } from '../services/api';
+import { api, clearDemoPassword, setDemoPassword, setOnAuthRequired } from '../services/api';
 import { getCurrencySymbol, normalizeCurrency } from '../utils/currency';
 import { getDefaultThemeState } from '../data/themes';
 import { applyThemeToDocument } from '../utils/themeEngine';
@@ -51,9 +51,19 @@ export function WorkspaceProvider({ children }) {
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState('');
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [themeStore, setThemeStore] = useState(
     () => readCachedThemeStore() || parseThemeStore(null),
   );
+
+  useEffect(() => {
+    setOnAuthRequired((msg) => {
+      setAuthRequired(true);
+      setAuthError(msg || 'Demo passcode required.');
+    });
+    return () => setOnAuthRequired(null);
+  }, []);
 
   const refreshWorkspace = useCallback(async () => {
     setLoading(true);
@@ -64,6 +74,8 @@ export function WorkspaceProvider({ children }) {
         api.listBusinesses(),
         api.getPreferences(),
       ]);
+      setAuthRequired(false);
+      setAuthError('');
       setHealth(healthRes);
       const bizList = bizRes.businesses || [];
       setBusinesses(bizList);
@@ -86,10 +98,29 @@ export function WorkspaceProvider({ children }) {
         setActiveBusinessId(null);
       }
     } catch (err) {
-      setBackendError(err.message || 'Failed to connect to backend.');
+      if (err?.status === 401) {
+        setAuthRequired(true);
+        setAuthError(err.message || 'Invalid demo passcode.');
+      } else {
+        setBackendError(err.message || 'Failed to connect to backend.');
+      }
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const submitDemoPassword = useCallback(
+    async (password) => {
+      setDemoPassword(password);
+      await refreshWorkspace();
+    },
+    [refreshWorkspace],
+  );
+
+  const lockDemoSession = useCallback(() => {
+    clearDemoPassword();
+    setAuthRequired(true);
+    setAuthError('');
   }, []);
 
   useEffect(() => {
@@ -229,6 +260,10 @@ export function WorkspaceProvider({ children }) {
         health,
         loading,
         backendError,
+        authRequired,
+        authError,
+        submitDemoPassword,
+        lockDemoSession,
         refreshWorkspace,
         switchBusiness,
         activeTheme,

@@ -1,4 +1,39 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const DEMO_PASSWORD_KEY = 'marketmind_demo_password';
+let onAuthRequiredHandler = null;
+
+export function getDemoPassword() {
+  try {
+    return sessionStorage.getItem(DEMO_PASSWORD_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setDemoPassword(password) {
+  try {
+    const cleaned = String(password || '').trim();
+    if (cleaned) {
+      sessionStorage.setItem(DEMO_PASSWORD_KEY, cleaned);
+    } else {
+      sessionStorage.removeItem(DEMO_PASSWORD_KEY);
+    }
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
+export function clearDemoPassword() {
+  try {
+    sessionStorage.removeItem(DEMO_PASSWORD_KEY);
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
+export function setOnAuthRequired(handler) {
+  onAuthRequiredHandler = typeof handler === 'function' ? handler : null;
+}
 
 export class ApiError extends Error {
   constructor(message, status = 500, code = 'api_error', details = {}) {
@@ -14,6 +49,10 @@ async function request(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
+  }
+  const demoPassword = getDemoPassword();
+  if (demoPassword && !headers.has('X-Demo-Password')) {
+    headers.set('X-Demo-Password', demoPassword);
   }
 
   let response;
@@ -42,8 +81,15 @@ async function request(path, options = {}) {
 
   if (!response.ok) {
     const errObj = data?.error || {};
+    const msg = errObj.message || `Request failed with status ${response.status}`;
+    if (response.status === 401) {
+      clearDemoPassword();
+      if (onAuthRequiredHandler) {
+        onAuthRequiredHandler(msg);
+      }
+    }
     throw new ApiError(
-      errObj.message || `Request failed with status ${response.status}`,
+      msg,
       response.status,
       errObj.code || 'http_error',
       errObj.details || {},
