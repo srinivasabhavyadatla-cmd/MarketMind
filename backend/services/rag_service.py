@@ -28,9 +28,12 @@ logger = logging.getLogger("marketmind.rag")
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".markdown", ".csv", ".docx"}
 _EMBEDDER_CACHE: dict[str, Any] = {}
+_ONNX_EMBEDDER: Any = None
 _CHROMA_CLIENT: Any = None
 _EMBEDDER_LOCK = threading.Lock()
+_ONNX_LOCK = threading.Lock()
 _CHROMA_LOCK = threading.Lock()
+_ONNX_CANONICAL_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 
 def _get_embedder(model_name: str | None = None) -> tuple[Any, str]:
@@ -165,6 +168,10 @@ def _hf_api_encode(texts: list[str], model_name: str) -> list[list[float]]:
                 f"Hugging Face Inference API authentication failed (HTTP {resp.status_code}). "
                 "Verify HF_TOKEN has Inference Providers permission."
             )
+        if resp.status_code == 402:
+            raise ExternalServiceError(
+                "Hugging Face Inference API requires pre-paid credits or PRO subscription (HTTP 402)."
+            )
         if resp.status_code == 503 and attempt == 0:
             time.sleep(1.5)
             continue
@@ -192,14 +199,54 @@ def _hf_api_encode(texts: list[str], model_name: str) -> list[list[float]]:
     raise ExternalServiceError(f"Hugging Face Inference API unavailable: {last_exc}")
 
 
+def _get_onnx_embedder() -> Any:
+    """Return cached ChromaDB built-in ONNXMiniLM_L6_V2 embedder (zero PyTorch required)."""
+    global _ONNX_EMBEDDER  # noqa: PLW0603
+    if _ONNX_EMBEDDER is not None:
+        return _ONNX_EMBEDDER
+    try:
+        from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+    except ImportError:
+        try:
+            from chromadb.utils.embedding_functions import DefaultEmbeddingFunction as ONNXMiniLM_L6_V2
+        except ImportError as exc:
+            raise ConfigurationError(
+                "ChromaDB ONNX embedding function is unavailable in this environment."
+            ) from exc
+
+    with _ONNX_LOCK:
+        if _ONNX_EMBEDDER is None:
+            _ONNX_EMBEDDER = ONNXMiniLM_L6_V2()
+        return _ONNX_EMBEDDER
+
+
+def _onnx_encode(texts: list[str]) -> list[list[float]]:
+    """Generate L2-normalized 384-dim all-MiniLM-L6-v2 embeddings using ONNX Runtime."""
+    if not texts:
+        return []
+    embedder = _get_onnx_embedder()
+    try:
+        raw_vecs = embedder(texts)
+    except Exception as exc:  # noqa: BLE001
+        raise ExternalServiceError(
+            f"ONNX embedding inference failed: {exc}"
+        ) from exc
+
+    rows = [np.asarray(vec, dtype=np.float32).tolist() for vec in raw_vecs]
+    return _normalize_embedding_matrix(rows, len(texts))
+
+
 def _encode_texts(texts: list[str], model_name: str | None = None) -> tuple[list[list[float]], str]:
-    """Encode texts using configured EMBEDDING_PROVIDER ('local' default, 'hf_api', or 'auto')."""
+    """Encode texts using configured EMBEDDING_PROVIDER ('local' default, 'onnx', 'hf_api', or 'auto')."""
     chosen_model = _resolve_embedding_model_name(model_name)
     provider = (Settings.EMBEDDING_PROVIDER or "local").strip().lower()
 
     if provider == "local":
         embedder, model_used = _get_embedder(chosen_model)
         return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
+
+    if provider == "onnx":
+        return _onnx_encode(texts), _ONNX_CANONICAL_MODEL
 
     if provider == "hf_api":
         return _hf_api_encode(texts, chosen_model), chosen_model
@@ -210,16 +257,15 @@ def _encode_texts(texts: list[str], model_name: str | None = None) -> tuple[list
                 return _hf_api_encode(texts, chosen_model), chosen_model
             except (ConfigurationError, ExternalServiceError) as api_exc:
                 logger.warning("HF API embedding fallback check triggered: %s", api_exc)
-                try:
-                    embedder, model_used = _get_embedder(chosen_model)
-                    return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
-                except (ConfigurationError, ExternalServiceError):
-                    raise api_exc
-        embedder, model_used = _get_embedder(chosen_model)
-        return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
+        try:
+            embedder, model_used = _get_embedder(chosen_model)
+            return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
+        except (ConfigurationError, ExternalServiceError) as local_exc:
+            logger.warning("Local SentenceTransformer unavailable; falling back to ONNX: %s", local_exc)
+            return _onnx_encode(texts), _ONNX_CANONICAL_MODEL
 
     raise ConfigurationError(
-        f"Unsupported EMBEDDING_PROVIDER '{provider}'. Expected 'local', 'hf_api', or 'auto'."
+        f"Unsupported EMBEDDING_PROVIDER '{provider}'. Expected 'local', 'onnx', 'hf_api', or 'auto'."
     )
 
 

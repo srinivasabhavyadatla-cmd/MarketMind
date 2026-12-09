@@ -66,10 +66,12 @@ class RenderPrepTestCase(unittest.TestCase):
         Settings.HF_TOKEN = ""
         Settings.AUTO_SEED_DEMO_IF_EMPTY = False
         rag_service._CHROMA_CLIENT = None
+        rag_service._ONNX_EMBEDDER = None
         init_db()
 
     def tearDown(self) -> None:
         rag_service._CHROMA_CLIENT = None
+        rag_service._ONNX_EMBEDDER = None
         try:
             import chromadb
 
@@ -221,6 +223,70 @@ class RenderPrepTestCase(unittest.TestCase):
             vecs, used = rag_service._encode_texts(["AeroStand fallback"])
             self.assertEqual(used, "local-fallback")
             self.assertEqual(len(vecs), 1)
+
+    def test_onnx_provider_roundtrip_and_auto_fallback_from_hf_errors(self) -> None:
+        import numpy as np
+
+        class _FakeOnnxEmbedder:
+            def __call__(self, texts: list[str]):
+                out = []
+                for item in texts:
+                    low = item.lower()
+                    vec = np.array(
+                        [
+                            2.0 if "aerostand" in low or "riser" in low else 0.2,
+                            2.0 if "warranty" in low or "height" in low else 0.2,
+                            0.5,
+                        ],
+                        dtype=np.float32,
+                    )
+                    out.append(vec)
+                return out
+
+        Settings.AUTO_SEED_DEMO_IF_EMPTY = True
+        biz_id = int(seed_demo_if_empty()["business_id"])
+
+        # Explicit ONNX provider uses ChromaDB ONNX embedder without downloading during test
+        Settings.EMBEDDING_PROVIDER = "onnx"
+        with (
+            patch.object(rag_service, "_get_onnx_embedder", return_value=_FakeOnnxEmbedder()),
+            patch("services.rag_service.generate_text", return_value=("Grounded ONNX answer", "mock-groq")),
+        ):
+            vecs, used_model = rag_service._encode_texts(["AeroStand height check"])
+            self.assertEqual(used_model, "sentence-transformers/all-MiniLM-L6-v2")
+            self.assertEqual(len(vecs), 1)
+            norm = math.sqrt(sum(x * x for x in vecs[0]))
+            self.assertAlmostEqual(norm, 1.0, places=4)
+
+            ans = rag_service.ask_knowledge_assistant(biz_id, "What is AeroStand height range and warranty?")
+            self.assertTrue(ans["grounded"])
+            self.assertGreaterEqual(len(ans["sources"]), 1)
+
+        # Explicit hf_api MUST fail loudly on HTTP 402 instead of silently switching to ONNX
+        Settings.EMBEDDING_PROVIDER = "hf_api"
+        Settings.HF_TOKEN = "hf_test_dummy_token"
+        resp_402 = MagicMock(status_code=402, text='{"error":"Purchase pre-paid credits"}')
+        with (
+            patch("httpx.post", return_value=resp_402),
+            patch.object(rag_service, "_get_onnx_embedder", return_value=_FakeOnnxEmbedder()) as mocked_onnx,
+        ):
+            with self.assertRaises(ExternalServiceError):
+                rag_service._encode_texts(["Explicit hf_api must not fall back"])
+            mocked_onnx.assert_not_called()
+
+        # Auto mode falls back cleanly from 401/402/403/429 -> ONNX when local SentenceTransformer is absent
+        Settings.EMBEDDING_PROVIDER = "auto"
+        for status_code in (401, 402, 403, 429):
+            err_resp = MagicMock(status_code=status_code, text='{"error":"upstream blocked"}')
+            with (
+                patch("httpx.post", return_value=err_resp),
+                patch.object(rag_service, "_get_embedder", side_effect=ConfigurationError("no torch")),
+                patch.object(rag_service, "_get_onnx_embedder", return_value=_FakeOnnxEmbedder()) as mocked_onnx,
+            ):
+                vecs, used_model = rag_service._encode_texts(["AeroStand auto fallback"])
+                self.assertEqual(used_model, "sentence-transformers/all-MiniLM-L6-v2")
+                self.assertEqual(len(vecs), 1)
+                mocked_onnx.assert_called_once()
 
     def test_requirements_render_is_lightweight(self) -> None:
         raw_lines = (BACKEND_DIR / "requirements-render.txt").read_text(encoding="utf-8").splitlines()
