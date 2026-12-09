@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any
 
@@ -16,6 +18,41 @@ logger = logging.getLogger("marketmind.ai")
 
 _MODEL_CACHE: dict[str, Any] = {"models": [], "fetched_at": 0.0, "key_hash": ""}
 _CACHE_TTL_SECONDS = 300.0
+_AI_RATE_LOCK = threading.Lock()
+_AI_CALL_TIMESTAMPS: deque[float] = deque()
+_AI_TOTAL_CALLS = 0
+
+
+def reset_demo_ai_quota() -> None:
+    """Reset in-memory demo AI rate/quota counters (for tests or new demo session)."""
+    global _AI_TOTAL_CALLS  # noqa: PLW0603
+    with _AI_RATE_LOCK:
+        _AI_CALL_TIMESTAMPS.clear()
+        _AI_TOTAL_CALLS = 0
+
+
+def _enforce_demo_ai_quota() -> None:
+    """Protect Groq API quota when demo rate/total limits are configured."""
+    per_min = Settings.DEMO_AI_RATE_LIMIT_PER_MIN
+    total_cap = Settings.DEMO_AI_TOTAL_CAP
+    if per_min <= 0 and total_cap <= 0:
+        return
+    now = time.monotonic()
+    with _AI_RATE_LOCK:
+        global _AI_TOTAL_CALLS  # noqa: PLW0603
+        if total_cap > 0 and _AI_TOTAL_CALLS >= total_cap:
+            raise RateLimitError(
+                f"Demo AI generation cap ({total_cap} requests) reached for this demo session."
+            )
+        if per_min > 0:
+            while _AI_CALL_TIMESTAMPS and (now - _AI_CALL_TIMESTAMPS[0]) >= 60.0:
+                _AI_CALL_TIMESTAMPS.popleft()
+            if len(_AI_CALL_TIMESTAMPS) >= per_min:
+                raise RateLimitError(
+                    f"Demo AI rate limit ({per_min}/min) reached. Please wait a moment and try again."
+                )
+            _AI_CALL_TIMESTAMPS.append(now)
+        _AI_TOTAL_CALLS += 1
 
 PREFERRED_MODELS_ORDER = [
     "llama-3.3-70b-versatile",
@@ -164,6 +201,7 @@ def generate_structured_json(
     max_tokens: int = 3200,
 ) -> tuple[dict[str, Any], str]:
     """Call Groq chat completions with JSON mode and validate required keys."""
+    _enforce_demo_ai_quota()
     client = _get_groq_client()
     chosen_model = resolve_model(model)
 
@@ -216,6 +254,7 @@ def generate_text(
     max_tokens: int = 1600,
 ) -> tuple[str, str]:
     """Call Groq chat completions for grounded natural language responses."""
+    _enforce_demo_ai_quota()
     client = _get_groq_client()
     chosen_model = resolve_model(model)
     try:

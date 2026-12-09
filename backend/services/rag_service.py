@@ -5,14 +5,18 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import logging
 import os
 import re
 import threading
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from config import Settings
 from database.db import db_session, log_activity, utc_now_iso
@@ -69,6 +73,154 @@ def _get_embedder(model_name: str | None = None) -> tuple[Any, str]:
             raise ExternalServiceError(
                 f"Failed to load Hugging Face embedding model '{chosen_model}': {exc}"
             ) from exc
+
+
+def _resolve_embedding_model_name(model_name: str | None = None) -> str:
+    prefs = get_preferences()
+    return (model_name or prefs.get("hf_embedding_model") or Settings.HF_EMBEDDING_MODEL).strip()
+
+
+def _normalize_embedding_matrix(raw_payload: Any, expected_rows: int) -> list[list[float]]:
+    """Convert HF feature-extraction 1D/2D/3D output into L2-normalized 2D float vectors."""
+    if isinstance(raw_payload, dict) and raw_payload.get("error"):
+        raise ExternalServiceError(f"Hugging Face Inference API error: {raw_payload.get('error')}")
+    if not isinstance(raw_payload, list) or not raw_payload:
+        raise ExternalServiceError("Hugging Face Inference API returned an empty or invalid embedding payload.")
+
+    # Single input may return 1D vector [dim] or 2D token matrix [tokens, dim]
+    if expected_rows == 1 and isinstance(raw_payload[0], (int, float)):
+        arr = np.asarray([raw_payload], dtype=np.float32)
+    else:
+        try:
+            arr = np.asarray(raw_payload, dtype=np.float32)
+        except ValueError:
+            # Ragged token lengths across multiple inputs: mean-pool each item individually
+            pooled_rows = []
+            for item in raw_payload:
+                item_arr = np.asarray(item, dtype=np.float32)
+                if item_arr.ndim == 2:
+                    item_arr = item_arr.mean(axis=0)
+                if item_arr.ndim != 1 or item_arr.size == 0:
+                    raise ExternalServiceError("Unexpected embedding shape from Hugging Face Inference API.")
+                pooled_rows.append(item_arr)
+            arr = np.vstack(pooled_rows)
+
+    if arr.ndim == 3:
+        arr = arr.mean(axis=1)
+    elif arr.ndim == 2 and expected_rows == 1 and arr.shape[0] > 1:
+        # Handle unbatched [tokens, dim] response returned for a single input string
+        arr = arr.mean(axis=0, keepdims=True)
+    elif arr.ndim == 1:
+        arr = arr.reshape(1, -1)
+
+    if arr.ndim != 2 or arr.shape[0] != expected_rows or arr.shape[1] == 0:
+        raise ExternalServiceError(
+            f"Unexpected embedding tensor shape {tuple(arr.shape)} from Hugging Face Inference API."
+        )
+
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    safe_norms = np.where(norms > 0, norms, 1.0)
+    normalized = arr / safe_norms
+    return normalized.tolist()
+
+
+def _hf_api_encode(texts: list[str], model_name: str) -> list[list[float]]:
+    """Generate L2-normalized embeddings via authenticated Hugging Face Router Inference API."""
+    if not texts:
+        return []
+    token = Settings.HF_TOKEN
+    if not token:
+        raise ConfigurationError(
+            "HF_TOKEN is required when EMBEDDING_PROVIDER='hf_api'. "
+            "Configure HF_TOKEN or switch EMBEDDING_PROVIDER=local."
+        )
+
+    try:
+        import httpx
+    except ImportError as exc:
+        raise ConfigurationError("httpx is required for EMBEDDING_PROVIDER='hf_api'.") from exc
+
+    url = f"https://router.huggingface.co/hf-inference/models/{model_name}/pipeline/feature-extraction"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {"inputs": texts, "options": {"wait_for_model": True}}
+
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            resp = httpx.post(url, json=payload, headers=headers, timeout=25.0)
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            raise ExternalServiceError(
+                f"Hugging Face Inference API connection failed: {exc}"
+            ) from exc
+
+        if resp.status_code in (401, 403):
+            raise ConfigurationError(
+                f"Hugging Face Inference API authentication failed (HTTP {resp.status_code}). "
+                "Verify HF_TOKEN has Inference Providers permission."
+            )
+        if resp.status_code == 503 and attempt == 0:
+            time.sleep(1.5)
+            continue
+        if resp.status_code == 429:
+            raise ExternalServiceError(
+                "Hugging Face Inference API rate limit exceeded (HTTP 429). Please retry shortly."
+            )
+        if resp.status_code >= 400:
+            snippet = resp.text.strip()[:160]
+            if "<html" in snippet.lower() or "<!doctype" in snippet.lower():
+                snippet = "HTML error response returned by upstream service"
+            raise ExternalServiceError(
+                f"Hugging Face Inference API failed (HTTP {resp.status_code}): {snippet}"
+            )
+
+        try:
+            parsed = resp.json()
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ExternalServiceError(
+                "Hugging Face Inference API returned non-JSON response."
+            ) from exc
+
+        return _normalize_embedding_matrix(parsed, len(texts))
+
+    raise ExternalServiceError(f"Hugging Face Inference API unavailable: {last_exc}")
+
+
+def _encode_texts(texts: list[str], model_name: str | None = None) -> tuple[list[list[float]], str]:
+    """Encode texts using configured EMBEDDING_PROVIDER ('local' default, 'hf_api', or 'auto')."""
+    chosen_model = _resolve_embedding_model_name(model_name)
+    provider = (Settings.EMBEDDING_PROVIDER or "local").strip().lower()
+
+    if provider == "local":
+        embedder, model_used = _get_embedder(chosen_model)
+        return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
+
+    if provider == "hf_api":
+        return _hf_api_encode(texts, chosen_model), chosen_model
+
+    if provider == "auto":
+        if Settings.HF_TOKEN:
+            try:
+                return _hf_api_encode(texts, chosen_model), chosen_model
+            except (ConfigurationError, ExternalServiceError) as api_exc:
+                logger.warning("HF API embedding fallback check triggered: %s", api_exc)
+                try:
+                    embedder, model_used = _get_embedder(chosen_model)
+                    return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
+                except (ConfigurationError, ExternalServiceError):
+                    raise api_exc
+        embedder, model_used = _get_embedder(chosen_model)
+        return embedder.encode(texts, normalize_embeddings=True).tolist(), model_used
+
+    raise ConfigurationError(
+        f"Unsupported EMBEDDING_PROVIDER '{provider}'. Expected 'local', 'hf_api', or 'auto'."
+    )
 
 
 def _get_chroma_client() -> Any:
@@ -251,8 +403,7 @@ def ingest_document(
     if not chunks:
         raise ValidationError("Document produced zero indexable text chunks.")
 
-    embedder, model_used = _get_embedder(embedding_model)
-    embeddings = embedder.encode(chunks, normalize_embeddings=True).tolist()
+    embeddings, model_used = _encode_texts(chunks, embedding_model)
 
     client = _get_chroma_client()
     collection_name = _collection_name_for(business_id, model_used)
@@ -420,8 +571,7 @@ def reindex_document(
         raise ValidationError(f"No stored text available to re-index '{doc['filename']}'.")
 
     chunks = chunk_text(full_text)
-    embedder, model_used = _get_embedder(embedding_model)
-    embeddings = embedder.encode(chunks, normalize_embeddings=True).tolist()
+    embeddings, model_used = _encode_texts(chunks, embedding_model)
     new_collection_name = _collection_name_for(business_id, model_used)
 
     client = _get_chroma_client()
@@ -525,6 +675,24 @@ def retrieve_relevant_chunks(
         return []
 
     client = _get_chroma_client()
+    # Lazily index any unindexed document that still holds raw_text (e.g. demo seed on ephemeral boot)
+    needs_reload = False
+    for d in docs:
+        needs_index = False
+        try:
+            coll = client.get_collection(name=d["chroma_collection"])
+            existing = coll.get(where={"document_id": int(d["id"])}, limit=1)
+            if not (existing.get("ids") or []):
+                needs_index = True
+        except Exception:  # noqa: BLE001
+            needs_index = True
+        if needs_index:
+            reindex_document(int(d["id"]), business_id, d.get("embedding_model"))
+            needs_reload = True
+
+    if needs_reload:
+        docs = list_documents(business_id)
+
     # Group by (collection_name, embedding_model) in case docs were indexed with different models
     collection_models: dict[str, str] = {}
     for d in docs:
@@ -540,8 +708,7 @@ def retrieve_relevant_chunks(
         if count == 0:
             continue
 
-        embedder, _ = _get_embedder(model_name)
-        q_vec = embedder.encode([query], normalize_embeddings=True).tolist()
+        q_vec, _ = _encode_texts([query], model_name)
         res = collection.query(
             query_embeddings=q_vec,
             n_results=min(top_k, count),

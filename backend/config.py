@@ -70,9 +70,18 @@ class Settings:
         "HF_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
     ).strip()
     HF_TOKEN: str = os.getenv("HF_TOKEN", "").strip()
+    EMBEDDING_PROVIDER: str = os.getenv("EMBEDDING_PROVIDER", "local").strip().lower() or "local"
+    AUTO_SEED_DEMO_IF_EMPTY: bool = (
+        os.getenv("AUTO_SEED_DEMO_IF_EMPTY", "false").lower() == "true"
+    )
 
     MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "10"))
     MAX_UPLOAD_SIZE_BYTES: int = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+    DEMO_ACCESS_PASSWORD: str = os.getenv("DEMO_ACCESS_PASSWORD", "").strip()
+    DEMO_BLOCK_DESTRUCTIVE: bool = os.getenv("DEMO_BLOCK_DESTRUCTIVE", "false").lower() == "true"
+    DEMO_AI_RATE_LIMIT_PER_MIN: int = int(os.getenv("DEMO_AI_RATE_LIMIT_PER_MIN", "0"))
+    DEMO_AI_TOTAL_CAP: int = int(os.getenv("DEMO_AI_TOTAL_CAP", "0"))
 
     @classmethod
     def reload(cls) -> None:
@@ -103,8 +112,18 @@ class Settings:
             "HF_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
         ).strip()
         cls.HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+        cls.EMBEDDING_PROVIDER = (
+            os.getenv("EMBEDDING_PROVIDER", "local").strip().lower() or "local"
+        )
+        cls.AUTO_SEED_DEMO_IF_EMPTY = (
+            os.getenv("AUTO_SEED_DEMO_IF_EMPTY", "false").lower() == "true"
+        )
         cls.MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "10"))
         cls.MAX_UPLOAD_SIZE_BYTES = cls.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+        cls.DEMO_ACCESS_PASSWORD = os.getenv("DEMO_ACCESS_PASSWORD", "").strip()
+        cls.DEMO_BLOCK_DESTRUCTIVE = os.getenv("DEMO_BLOCK_DESTRUCTIVE", "false").lower() == "true"
+        cls.DEMO_AI_RATE_LIMIT_PER_MIN = int(os.getenv("DEMO_AI_RATE_LIMIT_PER_MIN", "0"))
+        cls.DEMO_AI_TOTAL_CAP = int(os.getenv("DEMO_AI_TOTAL_CAP", "0"))
 
     @classmethod
     def is_groq_configured(cls) -> bool:

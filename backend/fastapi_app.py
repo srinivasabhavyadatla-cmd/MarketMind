@@ -48,12 +48,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa
 
 from config import Settings  # noqa: E402
 from database.db import db_session, init_db  # noqa: E402
+from database.demo_seed import seed_demo_if_empty  # noqa: E402
 from monitoring.metrics import (  # noqa: E402
     record_http_request,
     render_prometheus_metrics,
     track_in_flight,
 )
 from routes.api import health_check as wsgi_health_check, router as wsgi_router  # noqa: E402
+from routes.router import enforce_demo_guards  # noqa: E402
 from schemas import (  # noqa: E402
     AiModelsResponse,
     AnalyticsExplainRequest,
@@ -114,10 +116,12 @@ logger = logging.getLogger("marketmind.fastapi")
 async def lifespan(_app: FastAPI):
     """Initialize SQLite schema safely on ASGI startup without wiping existing data."""
     init_db()
+    seed_result = seed_demo_if_empty()
     logger.info(
-        "MarketMind FastAPI lifespan started (db=%s, registered_endpoints=%s)",
+        "MarketMind FastAPI lifespan started (db=%s, registered_endpoints=%s, seeded=%s)",
         Settings.DATABASE_PATH,
         REGISTERED_EXISTING_ENDPOINTS_COUNT,
+        seed_result.get("seeded", False),
     )
     yield
     logger.info("MarketMind FastAPI lifespan shutting down.")
@@ -147,7 +151,7 @@ app.add_middleware(
     allow_origins=Settings.ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Business-Id", "X-Request-ID"],
+    allow_headers=["Content-Type", "Authorization", "X-Business-Id", "X-Demo-Password", "X-Request-ID"],
     expose_headers=["X-Request-ID"],
     max_age=3600,
 )
@@ -425,6 +429,7 @@ def _check_sqlite_readiness() -> dict[str, Any]:
 )
 async def fastapi_health_check(request: FastAPIRequest) -> dict[str, Any]:
     mm_req = await _to_marketmind_request(request)
+    enforce_demo_guards(mm_req.method, mm_req.path, mm_req)
     status_code, payload = await run_in_threadpool(wsgi_health_check, mm_req)
     if status_code != 200:
         return JSONResponse(status_code=status_code, content=payload)  # type: ignore[return-value]
@@ -614,6 +619,7 @@ def _make_fastapi_endpoint(handler_fn: Any, spec: dict[str, Any]) -> Any:
             override_body=override_body,
             path_params_override=path_override,
         )
+        enforce_demo_guards(mm_req.method, mm_req.path, mm_req)
         status_code, payload = await run_in_threadpool(handler_fn, mm_req)
         if status_code == 204:
             return Response(status_code=204, headers={"X-Content-Type-Options": "nosniff"})

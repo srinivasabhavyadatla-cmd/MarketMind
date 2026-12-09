@@ -48,3 +48,13 @@ class ExternalServiceError(AppError):
 class RateLimitError(AppError):
     status_code = 429
     error_code = "rate_limit_exceeded"
+
+
+class UnauthorizedError(AppError):
+    status_code = 401
+    error_code = "unauthorized"
+
+
+class ForbiddenError(AppError):
+    status_code = 403
+    error_code = "forbidden"

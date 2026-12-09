@@ -2,18 +2,55 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from config import Settings
-from utils.errors import AppError, NotFoundError
+from utils.errors import AppError, ForbiddenError, NotFoundError, UnauthorizedError
 from utils.http import Request, build_cors_headers, json_response, parse_wsgi_request
 
 logger = logging.getLogger("marketmind.router")
 
 Handler = Callable[[Request], tuple[int, Any]]
+
+_DEMO_ALLOWED_POST_EXACT = {
+    "/api/campaigns/generate",
+    "/api/sales-pitches/generate",
+    "/api/analytics/explain",
+    "/api/rag/ask",
+    "/api/reports",
+}
+_DEMO_ALLOWED_POST_PATTERNS = (
+    re.compile(r"^/api/campaigns/\d+/regenerate-section/?$"),
+    re.compile(r"^/api/sales-pitches/\d+/regenerate-section/?$"),
+    re.compile(r"^/api/leads/\d+/ai-followup/?$"),
+)
+
+
+def enforce_demo_guards(method: str, path: str, req: Request) -> None:
+    """Enforce optional temporary public-demo authentication and mutation guards."""
+    expected_pw = Settings.DEMO_ACCESS_PASSWORD
+    if expected_pw:
+        supplied = req.headers.get("X_DEMO_PASSWORD", "")
+        if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), expected_pw.encode("utf-8")):
+            raise UnauthorizedError("Demo passcode required. Enter the temporary faculty access password.")
+
+    if Settings.DEMO_BLOCK_DESTRUCTIVE:
+        clean_method = method.upper()
+        norm_path = path.rstrip("/") or "/"
+        if clean_method in {"GET", "HEAD", "OPTIONS"}:
+            return
+        if clean_method == "POST" and (
+            norm_path in _DEMO_ALLOWED_POST_EXACT
+            or any(pat.match(norm_path) for pat in _DEMO_ALLOWED_POST_PATTERNS)
+        ):
+            return
+        raise ForbiddenError(
+            "Destructive operations and global workspace setting changes are disabled in Faculty Demo Mode."
+        )
 
 
 @dataclass
@@ -68,6 +105,7 @@ class WSGIRouter:
 
         try:
             req = parse_wsgi_request(environ)
+            enforce_demo_guards(method, path, req)
             matched_path = False
             for route in self._routes:
                 match = route.pattern.match(path)

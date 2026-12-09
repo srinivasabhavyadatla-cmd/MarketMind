@@ -126,7 +126,7 @@ def build_cors_headers(origin: str) -> list[tuple[str, str]]:
     headers: list[tuple[str, str]] = [
         ("Vary", "Origin"),
         ("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS"),
-        ("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Business-Id"),
+        ("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Business-Id, X-Demo-Password"),
         ("Access-Control-Max-Age", "3600"),
     ]
     if "*" in allowed:
@@ -149,6 +149,8 @@ def json_response(
         201: "201 Created",
         204: "204 No Content",
         400: "400 Bad Request",
+        401: "401 Unauthorized",
+        403: "403 Forbidden",
         404: "404 Not Found",
         405: "405 Method Not Allowed",
         413: "413 Payload Too Large",
